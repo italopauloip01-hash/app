@@ -261,8 +261,14 @@ function scheduleFlush() {
     }, 800);
 }
 
+// Quando cada registro foi enviado pela última vez. Um download iniciado antes disso traz
+// a versão antiga (ou nem traz o registro) e não pode mexer no que está no aparelho.
+const lastSent = new Map<string, number>();
+
 /** Remove da fila só as entradas que não mudaram desde que foram lidas. */
 async function acknowledge(entries: OutboxEntry[]) {
+    const now = Date.now();
+    entries.forEach(e => lastSent.set(e.key, now));
     await db.transaction('rw', db.outbox, async () => {
         for (const e of entries) {
             const current = await db.outbox.get(e.key);
@@ -456,8 +462,8 @@ export interface SyncResult {
 }
 
 /**
- * 1. Baixa os dados SEM fotos (rápido: telas e somas do mês ficam prontas em segundos)
- * 2. Envia as alterações feitas neste aparelho
+ * 1. Envia as alterações feitas neste aparelho (o sinal pode durar pouco: elas vão primeiro)
+ * 2. Baixa os dados SEM fotos (rápido: telas e somas do mês ficam prontas em segundos)
  * 3. Em segundo plano, baixa fotos que faltam aqui (ou confere todas, 1x por dia)
  */
 export async function syncDatabase(opts: { fullPhotos?: boolean } = {}): Promise<SyncResult> {
@@ -480,7 +486,10 @@ export async function syncDatabase(opts: { fullPhotos?: boolean } = {}): Promise
         setSyncing(true);
         missingColumns.clear(); // reavalia: a migração pode ter sido aplicada
 
-        // 1. Dados (sem fotos)
+        // 1. Alterações deste aparelho
+        await flushOutbox();
+
+        // 2. Dados (sem fotos)
         for (const { local, remote } of SYNCED_TABLES) {
             let columns = '*';
             if (remote === 'services') {
@@ -491,16 +500,17 @@ export async function syncDatabase(opts: { fullPhotos?: boolean } = {}): Promise
                 }
                 columns = light;
             }
+            const startedAt = Date.now();
             const remoteRows = await fetchAllRows(remote, columns);
             if (remoteRows === null) {
                 if (remote === 'services') lightColumnsCache = null;
                 ok = false;
                 continue;
             }
-            await applyRemoteRows(local, remoteRows);
+            await applyRemoteRows(local, remoteRows, startedAt);
         }
 
-        // 2. Alterações deste aparelho
+        // O que foi alterado durante o download
         await flushOutbox();
         console.log('Sync complete.');
     } catch (error) {
@@ -518,10 +528,19 @@ export async function syncDatabase(opts: { fullPhotos?: boolean } = {}): Promise
 }
 
 /** Grava no aparelho as linhas vindas da nuvem, sem perder alterações locais pendentes. */
-async function applyRemoteRows(local: LocalTableName, remoteRows: AnyRecord[]) {
+async function applyRemoteRows(local: LocalTableName, remoteRows: AnyRecord[], startedAt: number) {
+    // Na mesma transação da fila: nada pode ser salvo entre conferir as pendências e gravar
+    await db.transaction('rw', dexieTable(local), db.outbox, () => mergeRemoteRows(local, remoteRows, startedAt));
+}
+
+async function mergeRemoteRows(local: LocalTableName, remoteRows: AnyRecord[], startedAt: number) {
+    // Alterações ainda na fila, ou enviadas depois que este download começou
     const pending = new Set(
         (await db.outbox.where('table').equals(local).toArray()).map(e => e.recordId)
     );
+    for (const [key, at] of lastSent) {
+        if (at >= startedAt && key.startsWith(`${local}:`)) pending.add(key.slice(local.length + 1));
+    }
     // Não sobrescreve registros com alteração local ainda não enviada
     const incoming = remoteRows.map(fromRemoteRow).filter(r => !pending.has(String(r.id)));
 
@@ -594,6 +613,7 @@ async function doSyncPhotos(full: boolean) {
     const healIds: string[] = [];
     for (let i = 0; i < ids.length; i += PHOTO_BATCH_SIZE) {
         const batch = ids.slice(i, i + PHOTO_BATCH_SIZE);
+        const startedAt = Date.now();
         const { data, error } = await supabase
             .from('services')
             .select(['id', ...REMOTE_PHOTO_COLUMNS].join(','))
@@ -606,6 +626,7 @@ async function doSyncPhotos(full: boolean) {
         for (const row of (data ?? []) as unknown as AnyRecord[]) {
             const id = String(row.id);
             if (await db.outbox.get(`services:${id}`)) continue; // alteração local pendente vence
+            if ((lastSent.get(`services:${id}`) ?? 0) >= startedAt) continue; // enviada durante o download
             const photos = fromRemoteRow(row);
             delete photos.id;
             const current = await db.services.get(id);

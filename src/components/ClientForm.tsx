@@ -34,6 +34,10 @@ export function ClientForm({ onClose, clientToEdit }: ClientFormProps) {
     }, [clientToEdit]);
 
     const handleGetLocation = async () => {
+        if (!navigator.onLine) {
+            alert('Buscar o endereço pela localização precisa de internet. Digite o endereço manualmente.');
+            return;
+        }
         setIsLocating(true);
         try {
             // Check if we are running in Capacitor (app) or web

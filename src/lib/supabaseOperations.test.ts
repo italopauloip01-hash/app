@@ -114,6 +114,24 @@ describe('fila de sincronização', () => {
         expect(await db.services.get('a')).toBeTruthy();
     });
 
+    it('serviço salvo e enviado enquanto um download está em andamento não some do aparelho', async () => {
+        fake.table('services').set('a', remoteRow('a'));
+        let id = '';
+        // A nuvem já respondeu (sem o serviço novo), mas a resposta ainda não chegou
+        fake.state.afterSelect = async (name, columns) => {
+            if (name !== 'services' || columns === '*' || id) return;
+            id = 'salvando';
+            id = await ops.addService(service());
+            await ops.flushOutbox();
+            expect(await db.outbox.count()).toBe(0);
+        };
+        await ops.syncDatabase();
+        fake.state.afterSelect = null;
+
+        expect(await db.services.get(id)).toBeTruthy();
+        expect(fake.table('services').has(id)).toBe(true);
+    });
+
     it('baixa mais de 1000 registros (paginação)', async () => {
         for (let i = 0; i < 1203; i++) {
             const id = `s${String(i).padStart(5, '0')}`;

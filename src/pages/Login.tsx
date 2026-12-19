@@ -34,6 +34,12 @@ export function Login() {
         setError(null);
         setSuccessMsg(null);
 
+        if (!navigator.onLine) {
+            setError('Sem internet. O primeiro acesso precisa de conexão; depois o app funciona offline.');
+            setLoading(false);
+            return;
+        }
+
         try {
             if (isSignUp) {
                 if (password !== confirmPassword) {
@@ -85,7 +91,9 @@ export function Login() {
                 if (error) {
                     // Translate common Supabase Auth errors to Portuguese
                     let errorMessage = "Erro ao fazer login. Verifique suas credenciais.";
-                    if (error.message.includes("Invalid login credentials")) {
+                    if (error.name === 'AuthRetryableFetchError') {
+                        errorMessage = "Sem conexão com o servidor. Verifique a internet e tente de novo.";
+                    } else if (error.message.includes("Invalid login credentials")) {
                         errorMessage = "E-mail ou senha incorretos.";
                     } else if (error.message.includes("Email not confirmed")) {
                         errorMessage = "E-mail ainda não confirmado. Verifique seu e-mail para ativar sua conta.";

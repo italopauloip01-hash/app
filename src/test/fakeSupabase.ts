@@ -14,6 +14,8 @@ export function createFakeSupabase() {
         realtimeHandler: null as RealtimeHandler | null,
         /** Colunas que "não existem" na tabela (migração não aplicada) */
         missingColumns: {} as Record<string, string[]>,
+        /** Roda depois que a nuvem leu os dados e antes de a resposta chegar no aparelho */
+        afterSelect: null as ((table: string, columns: string) => Promise<void>) | null,
     };
     const PHOTO_COLUMNS = ['photos', 'photos_before', 'photos_after'];
 
@@ -55,7 +57,10 @@ export function createFakeSupabase() {
             limit(n: number) { limit = n; return builder; },
             abortSignal() { return builder; },
             maybeSingle() { single = true; return builder; },
-            then<T>(resolve: (v: ReturnType<typeof run>) => T) { return Promise.resolve(run()).then(resolve); },
+            then<T>(resolve: (v: ReturnType<typeof run>) => T) {
+                const result = run();
+                return Promise.resolve(state.afterSelect?.(name, columns)).then(() => resolve(result));
+            },
         };
         return builder;
     }

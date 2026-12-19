@@ -14,14 +14,15 @@ import {
     type LucideIcon
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
-import { syncDatabase, onSyncStateChange, subscribeToRealtime } from '../lib/supabaseOperations';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { getPendingChangesCount, onSyncStateChange } from '../lib/supabaseOperations';
 import { OfflineIndicator } from './OfflineIndicator';
 import { BottomNav } from './BottomNav';
 import { InstallAppBanner } from './InstallAppBanner';
 import { InstallAppModal } from './InstallAppModal';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 import { APP_VERSION } from '../version';
-import { Wifi, WifiOff, RefreshCw, Smartphone, Download } from 'lucide-react';
+import { Wifi, WifiOff, RefreshCw, Smartphone, Download, CloudUpload } from 'lucide-react';
 
 const NavItem = ({ to, icon: Icon, label, active, onClick }: { to: string, icon: LucideIcon, label: string, active: boolean, onClick?: () => void }) => (
     <Link
@@ -57,6 +58,7 @@ export function Layout() {
     const [isSidebarOpen, setSidebarOpen] = useState(false);
     const [isSyncing, setIsSyncing] = useState(false);
     const [isOnline, setIsOnline] = useState(navigator.onLine);
+    const pending = useLiveQuery(getPendingChangesCount) ?? 0;
     const location = useLocation();
     const navigate = useNavigate();
     const settings = useSettings();
@@ -66,20 +68,17 @@ export function Layout() {
     const toggleSidebar = () => setSidebarOpen(!isSidebarOpen);
 
     const handleLogout = async () => {
-        await signOut();
+        // Sem internet não dá para entrar de novo: sair agora deixaria o técnico sem o app
+        if (!navigator.onLine || !(await signOut())) {
+            alert('Você está sem internet. Para não ficar sem acesso ao app, saia da conta só quando a conexão voltar.');
+            return;
+        }
         navigate('/login');
     };
 
-    // A sincronização inicial e o realtime são iniciados no AuthContext.
-    // Aqui só reagimos a voltar a ficar online.
+    // A sincronização (inicial e ao voltar a internet) fica no AuthContext; aqui é só o indicador.
     useEffect(() => {
-        const handleOnline = () => {
-            setIsOnline(true);
-            if (user) {
-                subscribeToRealtime(user.id);
-                syncDatabase();
-            }
-        };
+        const handleOnline = () => setIsOnline(true);
         const handleOffline = () => setIsOnline(false);
 
         window.addEventListener('online', handleOnline);
@@ -94,7 +93,7 @@ export function Layout() {
             window.removeEventListener('offline', handleOffline);
             unsubscribeSync();
         }
-    }, [user]);
+    }, []);
 
     const companyName = settings?.name?.trim() || DEFAULT_COMPANY_NAME;
 
@@ -162,7 +161,7 @@ export function Layout() {
                                 <p className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate pr-2">
                                     {user?.email ? user.email.split('@')[0] : 'Técnico'}
                                 </p>
-                                <p className="text-xs text-slate-500 dark:text-slate-400">Online</p>
+                                <p className="text-xs text-slate-500 dark:text-slate-400">{isOnline ? 'Online' : 'Sem internet'}</p>
                             </div>
                         </div>
                         <button
@@ -203,6 +202,15 @@ export function Layout() {
                     </div>
 
                     <div className="flex items-center gap-2 sm:gap-4 shrink-0">
+                        {/* Alterações que ainda não chegaram na nuvem */}
+                        {pending > 0 && (
+                            <div
+                                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-xs font-bold tabular-nums"
+                                title="Alterações guardadas no celular, aguardando envio"
+                            >
+                                <CloudUpload size={14} /> {pending}
+                            </div>
+                        )}
                         {/* Sync Indicator */}
                         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-slate-800/50">
                             {isSyncing ? (

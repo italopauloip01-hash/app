@@ -19,6 +19,21 @@ const Estimates = lazy(() => import('./pages/Estimates').then(m => ({ default: m
 const Agenda = lazy(() => import('./pages/Agenda').then(m => ({ default: m.Agenda })));
 const PixPaymentPage = lazy(() => import('./pages/PixPaymentPage').then(m => ({ default: m.PixPaymentPage })));
 
+// Depois de abrir, deixa todas as telas (e o gerador de recibos) prontas na memória. Sem isso,
+// se o app se atualizar em segundo plano, uma tela ainda não aberta não carrega sem internet.
+const preloadForOffline = () => Promise.allSettled([
+  import('./pages/Dashboard'),
+  import('./pages/Clients'),
+  import('./pages/ClientDetails'),
+  import('./pages/NewService'),
+  import('./pages/Services'),
+  import('./pages/Settings'),
+  import('./pages/Helpers'),
+  import('./pages/Estimates'),
+  import('./pages/Agenda'),
+  import('html2canvas'),
+]);
+
 const PageLoader = () => (
   <div className="flex items-center justify-center min-h-[400px]">
     <div className="w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
@@ -29,6 +44,12 @@ const page = (element: React.ReactNode) => <Suspense fallback={<PageLoader />}>{
 
 function App() {
   const settings = useSettings();
+
+  useEffect(() => {
+    if (window.location.pathname === '/pix') return; // página do cliente que vai pagar
+    const timer = setTimeout(preloadForOffline, 2000);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (settings?.darkMode) {
